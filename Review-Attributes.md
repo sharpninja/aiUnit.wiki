@@ -48,3 +48,67 @@ The canned prompts include the aiUnit review-findings JSON schema, and aiUnit
 also sends that schema as a structured tool definition when the configured
 frontier client supports tools. Review methods should treat `resultJson` as
 read-only evidence from the configured agent run.
+
+Process `resultJson` as immutable review evidence:
+
+1. Parse it as JSON and verify `schemaVersion` is
+   `aiunit.review.findings.v1`.
+2. Read `status`: `pass` means no blocking findings, `fail` means the review
+   found actionable issues, and `error` means the review could not complete
+   cleanly.
+3. Inspect `summary`, `reviewedScope`, and `findings` for assertion details.
+4. Treat `agentReviews` as supporting evidence from individual agents when the
+   review used multiple agents; the top-level object is the aggregated result.
+
+```csharp
+[Theory]
+[ProjectReview(Agent = "codex-subscription")]
+public void ProjectReviewMustPass(string prompt, string resultJson)
+{
+    using var doc = JsonDocument.Parse(resultJson);
+    var root = doc.RootElement;
+
+    Assert.Equal("aiunit.review.findings.v1", root.GetProperty("schemaVersion").GetString());
+    Assert.NotEqual("error", root.GetProperty("status").GetString());
+
+    var blocking = root
+        .GetProperty("findings")
+        .EnumerateArray()
+        .Where(f => f.GetProperty("severity").GetString() is "critical" or "high")
+        .Select(f => f.GetProperty("title").GetString())
+        .ToArray();
+
+    Assert.Empty(blocking);
+}
+```
+
+Example `resultJson`:
+
+```json
+{
+  "schemaVersion": "aiunit.review.findings.v1",
+  "reviewType": "code",
+  "status": "fail",
+  "summary": "One high-severity issue was found in the serializer changes.",
+  "reviewedScope": "src/SharpNinja.AiUnit/Serialization",
+  "agent": {
+    "name": "codex-subscription",
+    "provider": "codex-subscription:codex",
+    "model": "(cli-managed)"
+  },
+  "findings": [
+    {
+      "severity": "high",
+      "category": "correctness",
+      "title": "Missing null handling for optional payload",
+      "detail": "The serializer reads the optional payload without checking JsonValueKind.Null, so a valid null value throws instead of producing an empty result.",
+      "recommendation": "Handle JsonValueKind.Null before reading object properties and add a regression test for null payloads.",
+      "filePath": "src/SharpNinja.AiUnit/Serialization/ReviewResultReader.cs",
+      "line": 42,
+      "ruleId": "AIUNIT-CODE-NULL-001",
+      "confidence": 0.86,
+      "agent": "codex-subscription"
+    }
+  ]
+}
+```

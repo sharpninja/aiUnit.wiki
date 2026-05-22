@@ -8,6 +8,7 @@ AI-assisted review tests, and workspace strategy management.
 - [[Configuration]]
 - [[Review Attributes]]
 - [[CLI and TUI]]
+- [[Requirements]]
 
 ## Quick Start
 
